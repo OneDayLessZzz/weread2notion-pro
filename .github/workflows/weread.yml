@@ -1,29 +1,58 @@
-name: WeRead connection check
+name: weread note sync
 on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "仅检查连接，不写入 Notion 或发布热力图"
+        type: boolean
+        default: true
+  schedule:
+    - cron: "0 0 * * *"
   push:
     branches: [fix/restore-weread]
-  workflow_dispatch:
+concurrency:
+  group: weread-notion-sync
+  cancel-in-progress: false
+
 permissions:
   contents: read
+
 jobs:
-  check:
+  sync:
     runs-on: ubuntu-24.04
-    timeout-minutes: 6
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      DRY_RUN: ${{ (github.ref != 'refs/heads/main' || github.event_name == 'push' || inputs.dry_run) && '1' || '0' }}
+      BOOK_DATABASE_NAME: ${{ vars.BOOK_DATABASE_NAME }}
+      CHAPTER_DATABASE_NAME: ${{ vars.CHAPTER_DATABASE_NAME }}
+      READ_DATABASE_NAME: ${{ vars.READ_DATABASE_NAME }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - run: python -m pip install -r requirements.txt
-      - name: Check source and destination without writing data
-        env:
+      - name: Install dependencies and test offline
+        run: |
+          python -m pip install -r requirements.txt
+          python -m pip check
+          python -m unittest discover -s tests
+      - name: Check WeRead and Notion without writes
+        if: env.DRY_RUN == '1'
+        env: &access
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
           NOTION_PAGE: ${{ secrets.NOTION_PAGE }}
           WEREAD_COOKIE: ${{ secrets.WEREAD_COOKIE }}
           CC_URL: ${{ secrets.CC_URL }}
           CC_ID: ${{ secrets.CC_ID }}
           CC_PASSWORD: ${{ secrets.CC_PASSWORD }}
-          BOOK_DATABASE_NAME: ${{ vars.BOOK_DATABASE_NAME }}
-        run: python -B -u scripts/check_sync.py
+        run: python -u scripts/check_sync.py
+      - name: Sync bookshelf
+        if: env.DRY_RUN == '0'
+        env: *access
+        run: python -u scripts/run_sync.py book
+      - name: Add missing notes and highlights
+        if: env.DRY_RUN == '0'
+        env: *access
+        run: python -u scripts/run_sync.py weread

@@ -1,56 +1,55 @@
-"""Read-only connectivity check. Never log cookies, URLs, book names or notes."""
+"""Read-only diagnostics. Only status codes and predefined labels go to public logs."""
 import os
 import sys
 
 from notion_helper import NotionHelper
-from weread_api import WeReadApi, WEREAD_NOTEBOOKS_URL, WEREAD_HISTORY_URL, WEREAD_URL
+from weread_api import WeReadApi, WeReadError
+
+
+def report_error(label, exc):
+    if isinstance(exc, WeReadError):
+        print(f"CHECK {label}: {exc}")
+    else:
+        status = getattr(exc, "status", None)
+        print(f"CHECK {label}: {type(exc).__name__} HTTP {status if isinstance(status, int) else '-'}")
 
 
 def check_notion():
     if not (os.getenv("NOTION_TOKEN") and os.getenv("NOTION_PAGE")):
-        print("CHECK Notion configuration missing")
+        print("CHECK Notion: set NOTION_TOKEN and NOTION_PAGE")
         return False
     notion = NotionHelper(read_only=True)
-    for db in (notion.book_database_id, notion.day_database_id):
+    for label, db in (("books", notion.book_database_id), ("days", notion.day_database_id),
+                      ("highlights", notion.bookmark_database_id), ("reviews", notion.review_database_id),
+                      ("chapters", notion.chapter_database_id), ("reading records", notion.read_database_id)):
+        if not db:
+            print(f"CHECK Notion {label}: database not found")
+            return False
         notion.query(database_id=db, page_size=1)
-    print("CHECK Notion bookshelf and days readable")
+        print(f"CHECK Notion {label} readable")
     return True
 
 
 def check_weread():
-    if not (os.getenv("WEREAD_COOKIE") or (os.getenv("CC_ID") and os.getenv("CC_PASSWORD"))):
-        print("CHECK WeRead configuration missing")
-        return False
     api = WeReadApi()
-    api.session.get(WEREAD_URL, timeout=20)
-    ok = True
-    for label, url, key in [
-        ("shelf", "https://i.weread.qq.com/shelf/sync?synckey=0&teenmode=0&album=1&onlyBookid=0", "books"),
-        ("notes", WEREAD_NOTEBOOKS_URL, "books"),
-        ("history", WEREAD_HISTORY_URL, "readTimes"),
-    ]:
-        response = api.session.get(url, timeout=30, allow_redirects=False)
-        try:
-            data = response.json()
-        except ValueError:
-            data = {}
-        code = data.get("errcode") if isinstance(data, dict) else None
-        valid = response.ok and isinstance(data, dict) and key in data and not code
-        if valid:
-            print(f"CHECK WeRead {label} readable")
-        else:
-            print(f"CHECK WeRead {label} HTTP {response.status_code}, code {code if isinstance(code,int) else 'unknown'}")
-            ok = False
-    return ok
+    for label, read in (("shelf", api.get_bookshelf), ("notes", api.get_notebooklist),
+                        ("history", api.get_api_data)):
+        read()
+        print(f"CHECK WeRead {label} readable")
+    return True
 
 
-if __name__ == "__main__":
+def main():
     passed = True
     for check in (check_notion, check_weread):
         try:
             if not check():
                 passed = False
         except Exception as exc:
-            print(f"CHECK {check.__name__} {type(exc).__name__} HTTP {getattr(exc, 'status', '-')}")
+            report_error(check.__name__, exc)
             passed = False
-    sys.exit(0 if passed else 1)
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

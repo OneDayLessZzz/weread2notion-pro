@@ -20,10 +20,13 @@ rating = {"poor": "⭐️", "fair": "⭐️⭐️⭐️", "good": "⭐️⭐️�
 
 @retry(stop_max_attempt_number=3, wait_fixed=5000)
 def get_douban_url(isbn):
-    print(f"get_douban_url {isbn} ")
     params = {"query": isbn, "page": "1", "category": "book"}
-    r = requests.get("https://neodb.social/api/catalog/search", params=params)
-    books = r.json().get("data")
+    try:
+        r = requests.get("https://neodb.social/api/catalog/search", params=params, timeout=8)
+        r.raise_for_status()
+        books = r.json().get("data")
+    except (requests.RequestException, ValueError):
+        return None
     if books is None or len(books) == 0:
         return None
     results = list(filter(lambda x: x.get("isbn") == isbn, books))
@@ -43,7 +46,7 @@ def get_douban_url(isbn):
 
 def insert_book_to_notion(books, index, bookId):
     """插入Book到Notion"""
-    book = {}
+    book = {"bookId": bookId}
     if bookId in archive_dict:
         book["书架分类"] = archive_dict.get(bookId)
     if bookId in notion_books:
@@ -53,8 +56,8 @@ def insert_book_to_notion(books, index, bookId):
         book.update(bookInfo)
     readInfo = weread_api.get_read_info(bookId)
     # 研究了下这个状态不知道什么情况有的虽然读了状态还是1 markedStatus = 1 想读 4 读完 其他为在读
-    readInfo.update(readInfo.get("readDetail", {}))
-    readInfo.update(readInfo.get("bookInfo", {}))
+    readInfo.update(readInfo.get("readDetail") or {})
+    readInfo.update(readInfo.get("bookInfo") or {})
     book.update(readInfo)
     book["阅读进度"] = (
         100 if (book.get("markedStatus") == 4) else book.get("readingProgress", 0)
@@ -83,17 +86,20 @@ def insert_book_to_notion(books, index, bookId):
     book["时间"] = date
     book["开始阅读时间"] = book.get("beginReadingDate")
     book["最后阅读时间"] = book.get("lastReadingDate")
-    cover = book.get("cover").replace("/s_", "/t7_")
-    if not cover and not cover.strip() and not cover.startswith("http"):
+    cover = book.get("cover")
+    if isinstance(cover, dict):
+        cover = (cover.get("external") or {}).get("url")
+    if not isinstance(cover, str) or not cover.startswith(("https://", "http://")):
         cover = BOOK_ICON_URL
+    cover = cover.replace("/s_", "/t7_")
     if bookId not in notion_books:
         isbn = book.get("isbn")
         if isbn and isbn.strip():
             douban_url = get_douban_url(isbn)
             if douban_url:
-                book["douban_url"] = douban_url
+                book["豆瓣链接"] = douban_url
         book["书名"] = book.get("title")
-        book["BookId"] = book.get("bookId")
+        book["BookId"] = str(bookId)
         book["ISBN"] = book.get("isbn")
         book["链接"] = utils.get_weread_url(bookId)
         book["简介"] = book.get("intro")
@@ -101,7 +107,7 @@ def insert_book_to_notion(books, index, bookId):
             notion_helper.get_relation_id(
                 x, notion_helper.author_database_id, USER_ICON_URL
             )
-            for x in book.get("author").split(" ")
+            for x in (book.get("author") or "").split()
         ]
         if book.get("categories"):
             book["分类"] = [
@@ -117,7 +123,7 @@ def insert_book_to_notion(books, index, bookId):
             pendulum.from_timestamp(book.get("时间"), tz="Asia/Shanghai"),
         )
 
-    print(f"正在插入《{book.get('title')}》,一共{len(books)}本，当前是第{index+1}本。")
+    print(f"SYNC book {index+1}/{len(books)}")
     parent = {"database_id": notion_helper.book_database_id, "type": "database_id"}
     result = None
     if bookId in notion_books:
@@ -135,7 +141,7 @@ def insert_book_to_notion(books, index, bookId):
     page_id = result.get("id")
     if book.get("readDetail") and book.get("readDetail").get("data"):
         data = book.get("readDetail").get("data")
-        data = {item.get("readDate"): item.get("readTime") for item in data}
+        data = {int(item["readDate"]): item["readTime"] for item in data}
         insert_read_data(page_id, data)
 
 
@@ -176,9 +182,9 @@ def insert_to_notion(page_id, timestamp, duration, book_database_id):
         "书架": utils.get_relation([book_database_id]),
     }
     if page_id != None:
-        notion_helper.client.pages.update(page_id=page_id, properties=properties)
+        notion_helper.update_book_page(page_id=page_id, properties=properties)
     else:
-        notion_helper.client.pages.create(
+        notion_helper.create_page(
             parent=parent,
             icon=utils.get_icon("https://www.notion.so/icons/target_red.svg"),
             properties=properties,
@@ -190,12 +196,12 @@ if __name__ == "__main__":
     notion_helper = NotionHelper()
     notion_books = notion_helper.get_all_book()
     bookshelf_books = weread_api.get_bookshelf()
-    bookProgress = bookshelf_books.get("bookProgress")
+    bookProgress = bookshelf_books.get("bookProgress") or []
     bookProgress = {book.get("bookId"): book for book in bookProgress}
     archive_dict = {}
-    for archive in bookshelf_books.get("archive"):
+    for archive in bookshelf_books.get("archive") or []:
         name = archive.get("name")
-        bookIds = archive.get("bookIds")
+        bookIds = archive.get("bookIds") or []
         archive_dict.update({bookId: name for bookId in bookIds})
     not_need_sync = []
     for key, value in notion_books.items():
@@ -216,6 +222,7 @@ if __name__ == "__main__":
     notebooks = [d["bookId"] for d in notebooks if "bookId" in d]
     books = bookshelf_books.get("books")
     books = [d["bookId"] for d in books if "bookId" in d]
-    books = list((set(notebooks) | set(books)) - set(not_need_sync))
+    books = sorted({str(k) for k in notebooks + books if k} - set(not_need_sync))
+    print(f"SYNC pending books: {len(books)}")
     for index, bookId in enumerate(books):
         insert_book_to_notion(books, index, bookId)

@@ -1,72 +1,95 @@
 name: read time sync
-
 on:
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "仅检查连接，不写入 Notion 或发布热力图"
+        type: boolean
+        default: true
   schedule:
     - cron: "0 */3 * * *"
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: weread-notion-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
 jobs:
   sync:
-    name: Sync
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     env:
-      NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
-      NOTION_PAGE: ${{ secrets.NOTION_PAGE }}
-      WEREAD_COOKIE: ${{ secrets.WEREAD_COOKIE }}
-      CC_URL: ${{ secrets.CC_URL }}
-      CC_ID: ${{ secrets.CC_ID }}
-      CC_PASSWORD: ${{ secrets.CC_PASSWORD }}
-      HEATMAP_BLOCK_ID: ${{ secrets.HEATMAP_BLOCK_ID }}
+      PYTHONDONTWRITEBYTECODE: "1"
+      DRY_RUN: ${{ (github.ref != 'refs/heads/main' || github.event_name == 'push' || inputs.dry_run) && '1' || '0' }}
       BOOK_DATABASE_NAME: ${{ vars.BOOK_DATABASE_NAME }}
-      AUTHOR_DATABASE_NAME: ${{ vars.AUTHOR_DATABASE_NAME }}
-      CATEGORY_DATABASE_NAME: ${{ vars.CATEGORY_DATABASE_NAME }}
-      BOOKMARK_DATABASE_NAME: ${{ vars.BOOKMARK_DATABASE_NAME }}
-      REVIEW_DATABASE_NAME: ${{ vars.REVIEW_DATABASE_NAME }}
       CHAPTER_DATABASE_NAME: ${{ vars.CHAPTER_DATABASE_NAME }}
-      YEAR_DATABASE_NAME: ${{ vars.YEAR_DATABASE_NAME }}
-      WEEK_DATABASE_NAME: ${{ vars.WEEK_DATABASE_NAME }}
-      MONTH_DATABASE_NAME: ${{ vars.MONTH_DATABASE_NAME }}
-      DAY_DATABASE_NAME: ${{ vars.DAY_DATABASE_NAME }}
-      REF: ${{ github.ref }}
-      REPOSITORY: ${{ github.repository }}
-      YEAR: ${{ vars.YEAR }}
+      READ_DATABASE_NAME: ${{ vars.READ_DATABASE_NAME }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v3
-      - name: Set up Python
-        uses: actions/setup-python@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          python-version: 3.11
-      - name: Install dependencies
+          persist-credentials: ${{ env.DRY_RUN == '0' }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Install dependencies and test offline
         run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-      - name: Remove folder
-        run: rm -rf ./OUT_FOLDER
-      - name: Set default year if not provided
-        run: echo "YEAR=$(date +"%Y")" >> $GITHUB_ENV
-        if: env.YEAR == ''
-      - name: weread heatmap
+          python -m pip install -r requirements.txt
+          python -m pip check
+          python -m unittest discover -s tests
+      - name: Check WeRead and Notion without writes
+        if: env.DRY_RUN == '1'
+        env: &access
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          NOTION_PAGE: ${{ secrets.NOTION_PAGE }}
+          WEREAD_COOKIE: ${{ secrets.WEREAD_COOKIE }}
+          CC_URL: ${{ secrets.CC_URL }}
+          CC_ID: ${{ secrets.CC_ID }}
+          CC_PASSWORD: ${{ secrets.CC_PASSWORD }}
+        run: python -u scripts/check_sync.py
+      - name: Set heatmap year and temporary data path
+        if: env.DRY_RUN == '0'
+        env:
+          CONFIG_YEAR: ${{ vars.YEAR }}
         run: |
-          github_heatmap weread  --year $YEAR  --me "${{secrets.NAME}}" --without-type-name --background-color=${{ vars.background_color||'#FFFFFF'}} --track-color=${{ vars.track_color||'#ACE7AE'}} --special-color1=${{ vars.special_color||'#69C16E'}} --special-color2=${{ vars.special_color2||'#549F57'}} --dom-color=${{ vars.dom_color||'#EBEDF0'}} --text-color=${{ vars.text_color||'#000000'}}
-      - name: Rename weread.svg to a random name
+          year="${CONFIG_YEAR:-$(TZ=Asia/Shanghai date +%Y)}"
+          [[ "$year" =~ ^[0-9]{4}$ ]]
+          echo "YEAR=$year" >> "$GITHUB_ENV"
+          echo "HEATMAP_DATA=$RUNNER_TEMP/weread-minutes.json" >> "$GITHUB_ENV"
+      - name: Sync reading time before drawing
+        if: env.DRY_RUN == '0'
+        env: *access
+        run: python -u scripts/run_sync.py read_time
+      - name: Render public heatmap from daily minutes
+        if: env.DRY_RUN == '0'
+        env:
+          HEATMAP_NAME: ${{ secrets.NAME }}
+          BACKGROUND: ${{ vars.background_color || '#FFFFFF' }}
+          TRACK: ${{ vars.track_color || '#ACE7AE' }}
+          SPECIAL1: ${{ vars.special_color || '#69C16E' }}
+          SPECIAL2: ${{ vars.special_color2 || '#549F57' }}
+          DOM: ${{ vars.dom_color || '#EBEDF0' }}
+          TEXT_COLOR: ${{ vars.text_color || '#000000' }}
         run: |
-          cd OUT_FOLDER
-          find . -type f ! -name "weread.svg" -exec rm -f {} +
-          cd ..
-          RANDOM_FILENAME=$(uuidgen).svg
-          mv ./OUT_FOLDER/weread.svg ./OUT_FOLDER/$RANDOM_FILENAME
-          echo "Renamed file to $RANDOM_FILENAME"
-      - name: push
+          github_heatmap json --json_file "$HEATMAP_DATA" --year "$YEAR" --me "$HEATMAP_NAME" \
+            --unit mins --without-type-name --background-color="$BACKGROUND" --track-color="$TRACK" \
+            --special-color1="$SPECIAL1" --special-color2="$SPECIAL2" --dom-color="$DOM" --text-color="$TEXT_COLOR"
+          test -s OUT_FOLDER/json.svg
+          name=$(python -c "import uuid; print(uuid.uuid4())").svg
+          mv OUT_FOLDER/json.svg "OUT_FOLDER/$name"
+          echo "HEATMAP_FILE=$name" >> "$GITHUB_ENV"
+      - name: Publish only the heatmap SVG
+        if: env.DRY_RUN == '0'
         run: |
-          git config --local user.email "action@github.com"
-          git config --local user.name "GitHub Action"
-          git add .
-          git commit -m 'add new heatmap' || echo "nothing to commit"
-          git push || echo "nothing to push"
-      - name: read time sync
-        run: |
-          python -u scripts/read_time.py
-      
+          git config user.email "action@github.com"
+          git config user.name "GitHub Action"
+          git ls-files -z -- 'OUT_FOLDER/*.svg' | xargs -0 -r git rm --
+          git add -- "OUT_FOLDER/$HEATMAP_FILE"
+          git commit -m 'Update WeRead heatmap'
+          git push
+      - name: Update existing heatmap embed
+        if: env.DRY_RUN == '0'
+        env:
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          NOTION_PAGE: ${{ secrets.NOTION_PAGE }}
+          HEATMAP_BLOCK_ID: ${{ secrets.HEATMAP_BLOCK_ID }}
+        run: python -u scripts/run_sync.py heatmap

@@ -5,7 +5,8 @@ import time
 
 from notion_client import Client
 from retrying import retry
-from datetime import timedelta
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
 from utils import (
     format_date,
@@ -42,11 +43,14 @@ class NotionHelper:
     def __init__(self, *, read_only=False):
         self.client = Client(auth=os.getenv("NOTION_TOKEN"), log_level=logging.ERROR)
         self.__cache = {}
+        self.database_id_dict = {}
+        self.database_name_dict = dict(self.database_name_dict)
+        self.property_dict = {}
         self.page_id = self.extract_page_id(os.getenv("NOTION_PAGE"))
-        self.search_database(self.page_id)
         for key in self.database_name_dict.keys():
             if os.getenv(key) != None and os.getenv(key) != "":
                 self.database_name_dict[key] = os.getenv(key)
+        self.search_database(self.page_id)
         self.book_database_id = self.database_id_dict.get(
             self.database_name_dict.get("BOOK_DATABASE_NAME")
         )
@@ -93,14 +97,17 @@ class NotionHelper:
             self.read_database_id = self.database_id_dict.get(
                 self.database_name_dict.get("READ_DATABASE_NAME")
             )
+        if not all((self.book_database_id, self.bookmark_database_id, self.review_database_id,
+                    self.day_database_id, self.week_database_id, self.month_database_id,
+                    self.year_database_id, self.category_database_id, self.author_database_id)):
+            raise ValueError("Notion template or permissions incomplete")
         if read_only:
             return
-        self.update_book_database()
-        if self.read_database_id is None:
-            self.create_database()
+        if not self.read_database_id or not self.chapter_database_id:
+            raise ValueError("Notion template is missing linked databases")
 
     def get_relation_database_id(self, property):
-        return property.get("relation").get("database_id")
+        return (property or {}).get("relation", {}).get("database_id")
 
     def extract_page_id(self, notion_url):
         # 正则表达式匹配 32 个字符的 Notion page_id
@@ -114,90 +121,19 @@ class NotionHelper:
             raise Exception(f"获取NotionID失败，请检查输入的Url是否正确")
 
     def search_database(self, block_id):
-        children = self.client.blocks.children.list(block_id=block_id)["results"]
-        # 遍历子块
-        for child in children:
-            # 检查子块的类型
-            if child["type"] == "child_database":
-                self.database_id_dict[child.get("child_database").get("title")] = (
-                    child.get("id")
-                )
-            elif child["type"] == "embed" and child.get("embed").get("url"):
-                if (
-                    child.get("embed")
-                    .get("url")
-                    .startswith("https://heatmap.malinkang.com/")
-                ):
-                    self.heatmap_block_id = child.get("id")
-            # 如果子块有子块，递归调用函数
-            if "has_children" in child and child["has_children"]:
+        for child in self.get_block_children(block_id):
+            kind = child["type"]
+            if kind == "child_database":
+                name = child["child_database"]["title"]
+                if name in self.database_id_dict and self.database_id_dict[name] != child["id"]:
+                    if name in self.database_name_dict.values():
+                        raise ValueError("Duplicate Notion database name")
+                    continue
+                self.database_id_dict[name] = child["id"]
+            elif kind == "embed" and (child["embed"].get("url") or "").startswith("https://heatmap.malinkang.com/"):
+                self.heatmap_block_id = child["id"]
+            elif child.get("has_children") and kind not in ("child_page", "link_to_page"):
                 self.search_database(child["id"])
-
-    def update_book_database(self):
-        """更新数据库"""
-        response = self.client.databases.retrieve(database_id=self.book_database_id)
-        id = response.get("id")
-        properties = response.get("properties")
-        update_properties = {}
-        if (
-            properties.get("阅读时长") is None
-            or properties.get("阅读时长").get("type") != "number"
-        ):
-            update_properties["阅读时长"] = {"number": {}}
-        if (
-            properties.get("书架分类") is None
-            or properties.get("书架分类").get("type") != "select"
-        ):
-            update_properties["书架分类"] = {"select": {}}
-        if (
-            properties.get("豆瓣链接") is None
-            or properties.get("豆瓣链接").get("type") != "url"
-        ):
-            update_properties["豆瓣链接"] = {"url": {}}
-        if (
-            properties.get("我的评分") is None
-            or properties.get("我的评分").get("type") != "select"
-        ):
-            update_properties["我的评分"] = {"select": {}}
-        if (
-            properties.get("豆瓣短评") is None
-            or properties.get("豆瓣短评").get("type") != "rich_text"
-        ):
-            update_properties["豆瓣短评"] = {"rich_text": {}}
-        """NeoDB先不添加了，现在受众还不广，可能有的小伙伴不知道是干什么的"""
-        # if properties.get("NeoDB链接") is None or properties.get("NeoDB链接").get("type") != "url":
-        #     update_properties["NeoDB链接"] = {"url": {}}
-        if len(update_properties) > 0:
-            self.client.databases.update(database_id=id, properties=update_properties)
-
-    def create_database(self):
-        title = [
-            {
-                "type": "text",
-                "text": {
-                    "content": self.database_name_dict.get("READ_DATABASE_NAME"),
-                },
-            },
-        ]
-        properties = {
-            "标题": {"title": {}},
-            "时长": {"number": {}},
-            "时间戳": {"number": {}},
-            "日期": {"date": {}},
-            "书架": {
-                "relation": {
-                    "database_id": self.book_database_id,
-                    "single_property": {},
-                }
-            },
-        }
-        parent = parent = {"page_id": self.page_id, "type": "page_id"}
-        self.read_database_id = self.client.databases.create(
-            parent=parent,
-            title=title,
-            icon=get_icon("https://www.notion.so/icons/target_gray.svg"),
-            properties=properties,
-        ).get("id")
 
     def update_heatmap(self, block_id, url):
         # 更新 image block 的链接
@@ -231,7 +167,8 @@ class NotionHelper:
 
     def get_day_relation_id(self, date):
         new_date = date.replace(hour=0, minute=0, second=0, microsecond=0)
-        timestamp = (new_date - timedelta(hours=8)).timestamp()
+        timestamp = int(datetime(new_date.year, new_date.month, new_date.day,
+                                 tzinfo=ZoneInfo("Asia/Shanghai")).timestamp())
         day = new_date.strftime("%Y年%m月%d日")
         properties = {
             "日期": get_date(format_date(date)),
@@ -256,7 +193,10 @@ class NotionHelper:
             day, self.day_database_id, TARGET_ICON_URL, properties
         )
 
-    def get_relation_id(self, name, id, icon, properties={}):
+    @retry(stop_max_attempt_number=3, wait_fixed=5000,
+           retry_on_exception=lambda exc: getattr(exc, "status", None) == 429)
+    def get_relation_id(self, name, id, icon, properties=None):
+        properties = dict(properties or {})
         key = f"{id}{name}"
         if key in self.__cache:
             return self.__cache.get(key)
@@ -347,11 +287,13 @@ class NotionHelper:
             page_id=page_id, properties=properties, cover=cover
         )
 
-    @retry(stop_max_attempt_number=3, wait_fixed=5000)
+    @retry(stop_max_attempt_number=3, wait_fixed=5000,
+           retry_on_exception=lambda exc: getattr(exc, "status", None) == 429)
     def create_page(self, parent, properties, icon):
         return self.client.pages.create(parent=parent, properties=properties, icon=icon)
 
-    @retry(stop_max_attempt_number=3, wait_fixed=5000)
+    @retry(stop_max_attempt_number=3, wait_fixed=5000,
+           retry_on_exception=lambda exc: getattr(exc, "status", None) == 429)
     def create_book_page(self, parent, properties, icon):
         return self.client.pages.create(
             parent=parent, properties=properties, icon=icon, cover=icon
@@ -364,22 +306,26 @@ class NotionHelper:
 
     @retry(stop_max_attempt_number=3, wait_fixed=5000)
     def get_block_children(self, id):
-        response = self.client.blocks.children.list(id)
-        return response.get("results")
+        children = []
+        options = {"block_id": id, "page_size": 100}
+        while True:
+            response = self.client.blocks.children.list(**options)
+            children.extend(response["results"])
+            if not response["has_more"]:
+                return children
+            options["start_cursor"] = response["next_cursor"]
 
-    @retry(stop_max_attempt_number=3, wait_fixed=5000)
+    @retry(stop_max_attempt_number=3, wait_fixed=5000,
+           retry_on_exception=lambda exc: getattr(exc, "status", None) == 429)
     def append_blocks(self, block_id, children):
         return self.client.blocks.children.append(block_id=block_id, children=children)
 
-    @retry(stop_max_attempt_number=3, wait_fixed=5000)
+    @retry(stop_max_attempt_number=3, wait_fixed=5000,
+           retry_on_exception=lambda exc: getattr(exc, "status", None) == 429)
     def append_blocks_after(self, block_id, children, after):
         return self.client.blocks.children.append(
             block_id=block_id, children=children, after=after
         )
-
-    @retry(stop_max_attempt_number=3, wait_fixed=5000)
-    def delete_block(self, block_id):
-        return self.client.blocks.delete(block_id=block_id)
 
     @retry(stop_max_attempt_number=3, wait_fixed=5000)
     def get_all_book(self):
@@ -388,7 +334,9 @@ class NotionHelper:
         books_dict = {}
         for result in results:
             bookId = get_property_value(result.get("properties").get("BookId"))
-            books_dict[bookId] = {
+            if not bookId:
+                continue
+            books_dict[str(bookId)] = {
                 "pageId": result.get("id"),
                 "readingTime": get_property_value(
                     result.get("properties").get("阅读时长")

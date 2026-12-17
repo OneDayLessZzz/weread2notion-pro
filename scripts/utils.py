@@ -34,14 +34,7 @@ def get_heading(level, content):
     return {
         "type": heading,
         heading: {
-            "rich_text": [
-                {
-                    "type": "text",
-                    "text": {
-                        "content": content[:MAX_LENGTH],
-                    },
-                }
-            ],
+            "rich_text": text_parts(content),
             "color": "default",
             "is_toggleable": False,
         },
@@ -54,11 +47,17 @@ def get_table_of_contents():
 
 
 def get_title(content):
-    return {"title": [{"type": "text", "text": {"content": content[:MAX_LENGTH]}}]}
+    return {"title": text_parts(content)}
 
 
 def get_rich_text(content):
-    return {"rich_text": [{"type": "text", "text": {"content": content[:MAX_LENGTH]}}]}
+    return {"rich_text": text_parts(content)}
+
+
+def text_parts(value):
+    value = "" if value is None else str(value)
+    return [{"type": "text", "text": {"content": value[i:i+MAX_LENGTH]}}
+            for i in range(0, len(value), MAX_LENGTH)]
 
 
 def get_url(url):
@@ -139,14 +138,7 @@ def get_callout(content, style, colorStyle, reviewId):
     return {
         "type": "callout",
         "callout": {
-            "rich_text": [
-                {
-                    "type": "text",
-                    "text": {
-                        "content": content[:MAX_LENGTH],
-                    },
-                }
-            ],
+            "rich_text": text_parts(content),
             "icon": {"emoji": emoji},
             "color": color,
         },
@@ -154,7 +146,8 @@ def get_callout(content, style, colorStyle, reviewId):
 
 
 def get_rich_text_from_result(result, name):
-    return result.get("properties").get(name).get("rich_text")[0].get("plain_text")
+    parts = result["properties"][name].get("rich_text", [])
+    return "".join(part.get("plain_text", "") for part in parts)
 
 
 def get_number_from_result(result, name):
@@ -263,6 +256,8 @@ def get_properties(dict1, dict2):
 
 
 def get_property_value(property):
+    if not property:
+        return None
     """从Property中获取值"""
     type = property.get("type")
     content = property.get(type)
@@ -315,7 +310,7 @@ def calculate_book_str_id(book_id):
 
 def transform_id(book_id):
     id_length = len(book_id)
-    if re.match("^\d*$", book_id):
+    if re.match(r"^\d*$", book_id):
         ary = []
         for i in range(0, id_length, 9):
             ary.append(format(int(book_id[i : min(i + 9, id_length)]), "x"))

@@ -3,3 +3,4 @@ notion-client==2.5.0
 retrying
 pendulum
 python-dotenv
+github-heatmap==2.3.0
