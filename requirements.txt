@@ -1,6 +1,5 @@
 requests
-notion-client
-github-heatmap
+notion-client==2.5.0
 retrying
 pendulum
 python-dotenv

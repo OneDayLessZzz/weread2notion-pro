@@ -39,7 +39,7 @@ class NotionHelper:
     heatmap_block_id = None
     property_dict = {}
 
-    def __init__(self):
+    def __init__(self, *, read_only=False):
         self.client = Client(auth=os.getenv("NOTION_TOKEN"), log_level=logging.ERROR)
         self.__cache = {}
         self.page_id = self.extract_page_id(os.getenv("NOTION_PAGE"))
@@ -93,6 +93,8 @@ class NotionHelper:
             self.read_database_id = self.database_id_dict.get(
                 self.database_name_dict.get("READ_DATABASE_NAME")
             )
+        if read_only:
+            return
         self.update_book_database()
         if self.read_database_id is None:
             self.create_database()
