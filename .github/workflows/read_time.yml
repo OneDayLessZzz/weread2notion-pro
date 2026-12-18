@@ -1,8 +1,5 @@
 name: read time sync
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/read_time.yml']
   workflow_dispatch:
     inputs:
       dry_run:
@@ -20,7 +17,6 @@ permissions:
 
 jobs:
   sync:
-    if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     env:
       PYTHONDONTWRITEBYTECODE: "1"
@@ -105,53 +101,3 @@ jobs:
           NOTION_PAGE: ${{ secrets.NOTION_PAGE }}
           HEATMAP_BLOCK_ID: ${{ secrets.HEATMAP_BLOCK_ID }}
         run: python -u scripts/run_sync.py heatmap
-
-  verify_days:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == 'b05da436fb3371441857280ab9a8cc0746d89e7a'
-    permissions:
-      contents: read
-    runs-on: ubuntu-24.04
-    env:
-      PYTHONDONTWRITEBYTECODE: "1"
-      BOOK_DATABASE_NAME: ${{ vars.BOOK_DATABASE_NAME }}
-      CHAPTER_DATABASE_NAME: ${{ vars.CHAPTER_DATABASE_NAME }}
-      READ_DATABASE_NAME: ${{ vars.READ_DATABASE_NAME }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-      - name: Install dependencies and test offline
-        run: |
-          python -m pip install -r requirements.txt
-          python -m pip check
-          python -m unittest discover -s tests
-      - name: Sync daily time to Notion only and verify saved durations
-        env: *access
-        run: |
-          cd scripts
-          python -u - <<'PY'
-          from check_sync import report_error
-          from read_time import *
-          from utils import get_property_value
-          try:
-              values = read_times(get_reader())
-              db = NotionHelper()
-              sync_times(db, values)
-              saved = {}
-              for row in db.query_all(db.day_database_id):
-                  props = row["properties"]
-                  title = get_property_value(props.get("标题"))
-                  if title:
-                      saved.setdefault(title, props["时长"]["number"])
-              remaining = sum(saved.get(day_title(day_from_timestamp(ts))) != seconds
-                              for ts, seconds in values.items())
-              print(f"CHECK Reading days verified: {len(values)-remaining}, pending: {remaining}")
-              if remaining:
-                  raise SystemExit(1)
-          except Exception as exc:
-              report_error("Reading time", exc)
-              raise SystemExit(1)
-          PY
