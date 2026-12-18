@@ -141,6 +141,33 @@ class SyncTests(unittest.TestCase):
             read_time.save_heatmap_data(times, path, 2025)
             self.assertEqual(json.loads(path.read_text()), {"2025-01-01": 2})
 
+    def test_chart_ready_even_if_notion_unavailable(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path, output = Path(temp, "data.json"), Path(temp, "step-output")
+            day = pendulum.datetime(2026, 2, 5, tz="Asia/Shanghai")
+            with patch.dict(os.environ, {"YEAR": "2026", "GITHUB_OUTPUT": str(output),
+                                         "HEATMAP_DATA": str(path)}), patch("read_time.get_reader") as api, \
+                    patch("read_time.NotionHelper", side_effect=PermissionError):
+                api.return_value.get_api_data.return_value = {"readTimes": {str(day.int_timestamp): 120}}
+                with self.assertRaises(PermissionError):
+                    read_time.sync_history()
+                self.assertEqual(output.read_text(), "chart_ready=true\n")
+                self.assertEqual(json.loads(path.read_text()), {"2026-02-05": 2})
+
+    def test_missing_heatmap_year_does_not_block_notion(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path, output = Path(temp, "data.json"), Path(temp, "step-output")
+            day = pendulum.datetime(2026, 2, 5, tz="Asia/Shanghai")
+            with patch.dict(os.environ, {"YEAR": "2025", "GITHUB_OUTPUT": str(output),
+                                         "HEATMAP_DATA": str(path)}), patch("read_time.get_reader") as api, \
+                    patch("read_time.NotionHelper") as helper, patch("read_time.sync_times") as sync:
+                api.return_value.get_api_data.return_value = {"readTimes": {str(day.int_timestamp): 120}}
+                with self.assertRaises(ValueError):
+                    read_time.sync_history()
+                sync.assert_called_once_with(helper.return_value, {day.int_timestamp: 120})
+                self.assertFalse(output.exists())
+                self.assertFalse(path.exists())
+
     def test_ambiguous_append_does_not_retry(self):
         notion = Mock()
         notion.client.blocks.children.append.side_effect = TimeoutError()

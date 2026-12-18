@@ -8,8 +8,6 @@ on:
         default: true
   schedule:
     - cron: "0 0 * * *"
-  push:
-    branches: [fix/restore-weread]
 concurrency:
   group: weread-notion-sync
   cancel-in-progress: false

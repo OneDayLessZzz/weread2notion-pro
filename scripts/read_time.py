@@ -84,8 +84,18 @@ def save_heatmap_data(times, destination, year):
     Path(destination).write_text(json.dumps(track), encoding="utf-8")
 
 
-if __name__ == "__main__":
+def sync_history():
     values = read_times(get_reader())
-    sync_times(NotionHelper(), values)
-    if os.getenv("HEATMAP_DATA"):
-        save_heatmap_data(values, os.environ["HEATMAP_DATA"], int(os.environ["YEAR"]))
+    # A valid public chart can still be published if the Notion page is inaccessible.
+    try:
+        if os.getenv("HEATMAP_DATA"):
+            save_heatmap_data(values, os.environ["HEATMAP_DATA"], int(os.environ["YEAR"]))
+            if os.getenv("GITHUB_OUTPUT"):
+                with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as stream:
+                    print("chart_ready=true", file=stream)
+    finally:
+        sync_times(NotionHelper(), values)
+
+
+if __name__ == "__main__":
+    sync_history()
