@@ -154,6 +154,7 @@ def check_coverage():
     from utils import get_property_value
     api = get_reader()
     notion = NotionHelper(read_only=True)
+    notion.client._interval = 0.85
     shelf = api.get_bookshelf()
     notebooks = api.get_notebooklist()
     target = {str(book["bookId"]) for book in shelf["books"] + notebooks if book.get("bookId")}
@@ -172,6 +173,20 @@ def check_coverage():
     unmatched = sum(1 for ts, seconds in times.items()
                     if days.get(day_title(day_from_timestamp(ts))) != seconds)
     print(f"CHECK Reading days pending: {unmatched}")
+    # A notebook checkpoint only advances once all its rows have been written.
+    # Compare note IDs in the first unfinished book, or the latest book when done.
+    backlog = [n for n in notebooks if str(n["bookId"]) in books
+               and n.get("sort") != books[str(n["bookId"])].get("Sort")]
+    if backlog:
+        volume = sum((n.get("noteCount") or 0) + (n.get("reviewCount") or 0) for n in backlog)
+        print(f"CHECK Source highlights and reviews across pending notebooks: {volume}")
+    if notebooks and not missing:
+        from weread import collect_notes
+        sample = backlog[0] if backlog else notebooks[-1]
+        key = str(sample["bookId"])
+        notes, _ = collect_notes(api, notion, books[key]["pageId"], key)
+        outstanding = sum("blockId" not in note for note in notes)
+        print(f"CHECK Rows unmatched in sampled notebook: {outstanding}")
     return True
 
 
