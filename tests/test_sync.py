@@ -65,7 +65,7 @@ class SyncTests(unittest.TestCase):
             key: {"relation": {"database_id": key}}
             for key in ("读书笔记", "划线", "日", "周", "月", "年", "分类", "作者", "章节", "阅读记录")
         }}
-        with patch("notion_helper.Client", return_value=client), patch.dict(os.environ, {
+        with patch("notion_helper.Client", return_value=client), patch("check_sync.Client", return_value=client), patch.dict(os.environ, {
             "NOTION_PAGE": "a"*32, "NOTION_TOKEN": "dummy",
         }, clear=True), redirect_stdout(io.StringIO()):
             self.assertTrue(check_sync.check_notion())

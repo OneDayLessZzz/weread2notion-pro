@@ -1,6 +1,10 @@
 """Read-only diagnostics. Only status codes and predefined labels go to public logs."""
 import os
 import sys
+import logging
+
+from notion_client import Client
+from notion_client.errors import HTTPResponseError
 
 from notion_helper import NotionHelper
 from weread_api import WeReadApi, WeReadError
@@ -18,6 +22,28 @@ def check_notion():
     if not (os.getenv("NOTION_TOKEN") and os.getenv("NOTION_PAGE")):
         print("CHECK Notion: set NOTION_TOKEN and NOTION_PAGE")
         return False
+    client = Client(auth=os.environ["NOTION_TOKEN"], log_level=logging.ERROR)
+    client.users.me()
+    print("CHECK Notion integration authenticated")
+    page_id = NotionHelper.extract_page_id(os.environ["NOTION_PAGE"])
+    try:
+        page = client.pages.retrieve(page_id=page_id)
+    except HTTPResponseError as exc:
+        if exc.status != 404:
+            raise
+        try:
+            client.databases.retrieve(database_id=page_id)
+        except HTTPResponseError as db_error:
+            if db_error.status != 404:
+                raise
+            print("CHECK Notion root not accessible: confirm NOTION_PAGE and page connections")
+        else:
+            print("CHECK NOTION_PAGE refers to a database instead of its enclosing page")
+        return False
+    if page.get("archived") is True or page.get("in_trash") is True:
+        print("CHECK Notion root is archived")
+        return False
+    print("CHECK Notion root accessible")
     notion = NotionHelper(read_only=True)
     for label, db in (("books", notion.book_database_id), ("days", notion.day_database_id),
                       ("highlights", notion.bookmark_database_id), ("reviews", notion.review_database_id),
@@ -25,7 +51,11 @@ def check_notion():
         if not db:
             print(f"CHECK Notion {label}: database not found")
             return False
-        notion.query(database_id=db, page_size=1)
+        try:
+            notion.query(database_id=db, page_size=1)
+        except HTTPResponseError as exc:
+            report_error(f"Notion {label}", exc)
+            return False
         print(f"CHECK Notion {label} readable")
     return True
 
