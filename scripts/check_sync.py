@@ -108,6 +108,12 @@ def check_notion():
         return False
     print("CHECK Notion root accessible")
     notion = NotionHelper(read_only=True)
+    if len(notion.heatmaps) == 1:
+        print("CHECK One WeRead heatmap located")
+    elif not notion.heatmaps:
+        print("CHECK No recognized WeRead heatmap on this page")
+    else:
+        print("CHECK Multiple WeRead heatmaps on this page")
     for label, db in (("books", notion.book_database_id), ("days", notion.day_database_id),
                       ("highlights", notion.bookmark_database_id), ("reviews", notion.review_database_id),
                       ("chapters", notion.chapter_database_id), ("reading records", notion.read_database_id)):

@@ -4,6 +4,7 @@ import re
 import time
 
 from notion_client import Client
+from heatmap import chart_url
 from retrying import retry
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -37,12 +38,12 @@ class NotionHelper:
         "READ_DATABASE_NAME": "阅读记录",
     }
     database_id_dict = {}
-    heatmap_block_id = None
     property_dict = {}
 
     def __init__(self, *, read_only=False):
         self.client = Client(auth=os.getenv("NOTION_TOKEN"), log_level=logging.ERROR)
         self.__cache = {}
+        self.heatmaps = []
         self.database_id_dict = {}
         self.database_name_dict = dict(self.database_name_dict)
         self.property_dict = {}
@@ -139,14 +140,10 @@ class NotionHelper:
                         raise ValueError("Duplicate Notion database name")
                     continue
                 self.database_id_dict[name] = child["id"]
-            elif kind == "embed" and (child["embed"].get("url") or "").startswith("https://heatmap.malinkang.com/"):
-                self.heatmap_block_id = child["id"]
+            elif chart_url(child):
+                self.heatmaps.append(child)
             elif child.get("has_children") and kind not in ("child_page", "link_to_page"):
                 self.search_database(child["id"])
-
-    def update_heatmap(self, block_id, url):
-        # 更新 image block 的链接
-        return self.client.blocks.update(block_id=block_id, embed={"url": url})
 
     def get_week_relation_id(self, date):
         year = date.isocalendar().year
