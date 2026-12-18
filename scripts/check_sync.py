@@ -18,6 +18,33 @@ def report_error(label, exc):
         print(f"CHECK {label}: {type(exc).__name__} HTTP {status if isinstance(status, int) else '-'}")
 
 
+def find_bookshelf(client):
+    """Report only whether an accessible, matching WeRead template exists."""
+    title = os.getenv("BOOK_DATABASE_NAME") or "书架"
+    params = {"query": title, "filter": {"property": "object", "value": "database"}}
+    matches = []
+    while True:
+        page = client.search(**params)
+        for db in page["results"]:
+            if "".join(t.get("plain_text", "") for t in db.get("title", [])) != title:
+                continue
+            if {"BookId", "Sort", "读书笔记", "划线", "日", "阅读时长"} <= set(db.get("properties", {})):
+                matches.append(db)
+        if not page.get("has_more"):
+            break
+        params["start_cursor"] = page["next_cursor"]
+    if not matches:
+        print("CHECK No accessible matching bookshelf. Share the template with this connection.")
+    elif len(matches) > 1:
+        print("CHECK Multiple matching bookshelves. Set NOTION_PAGE to the intended parent.")
+    else:
+        print("CHECK Matching bookshelf found. Check the parent page URL.")
+        parent = matches[0].get("parent", {}).get("page_id")
+        if parent:
+            client.pages.retrieve(page_id=parent)
+            print("CHECK Matching bookshelf parent accessible")
+
+
 def check_notion():
     if not (os.getenv("NOTION_TOKEN") and os.getenv("NOTION_PAGE")):
         print("CHECK Notion: set NOTION_TOKEN and NOTION_PAGE")
@@ -37,6 +64,7 @@ def check_notion():
             if db_error.status != 404:
                 raise
             print("CHECK Notion root not accessible: confirm NOTION_PAGE and page connections")
+            find_bookshelf(client)
         else:
             print("CHECK NOTION_PAGE refers to a database instead of its enclosing page")
         return False
