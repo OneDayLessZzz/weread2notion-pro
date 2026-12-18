@@ -58,6 +58,18 @@ def find_bookshelf(client):
             print("CHECK Matching bookshelf parent accessible")
 
 
+def check_alias(value):
+    # Some bots have a suffix or a space. Do not record the returned name.
+    label = "".join(c for c in value.casefold() if c.isalnum())
+    latin, chinese = "weread" in label, "微信读书" in label
+    if latin != chinese:
+        print("CHECK English project alias present" if latin else "CHECK Chinese project alias present")
+    elif not label:
+        print("CHECK Connection name unavailable")
+    else:
+        print("CHECK Neither project alias uniquely identified")
+
+
 def check_notion():
     if not (os.getenv("NOTION_TOKEN") and os.getenv("NOTION_PAGE")):
         print("CHECK Notion: set NOTION_TOKEN and NOTION_PAGE")
@@ -66,19 +78,21 @@ def check_notion():
     user = client.users.me()
     print("CHECK Notion integration authenticated")
     # Report only fixed, generic project alias categories. Never log API values.
-    alias = (user.get("name") or "").strip().casefold()
+    alias = (user.get("name") or "").strip().casefold() if isinstance(user.get("name"), str) else ""
     if alias == "weread":
         print("CHECK Project connection matches English alias")
     elif alias == "微信读书":
         print("CHECK Project connection matches Chinese alias")
     else:
-        print("CHECK Project connection alias not recognized")
+        check_alias(alias)
     page_id = NotionHelper.extract_page_id(os.environ["NOTION_PAGE"])
     try:
         page = client.pages.retrieve(page_id=page_id)
     except HTTPResponseError as exc:
         if exc.status != 404:
             raise
+        if not alias:
+            check_alias(str(exc))
         try:
             client.databases.retrieve(database_id=page_id)
         except HTTPResponseError as db_error:
