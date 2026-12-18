@@ -3,7 +3,7 @@ import os
 import re
 import time
 
-from notion_client import Client
+from notion_rate import Client
 from heatmap import chart_url
 from retrying import retry
 from datetime import datetime
@@ -199,8 +199,6 @@ class NotionHelper:
             day, self.day_database_id, TARGET_ICON_URL, properties
         )
 
-    @retry(stop_max_attempt_number=3, wait_fixed=5000,
-           retry_on_exception=lambda exc: getattr(exc, "status", None) == 429)
     def get_relation_id(self, name, id, icon, properties=None):
         properties = dict(properties or {})
         key = f"{id}{name}"
@@ -293,13 +291,9 @@ class NotionHelper:
             page_id=page_id, properties=properties, cover=cover
         )
 
-    @retry(stop_max_attempt_number=3, wait_fixed=5000,
-           retry_on_exception=lambda exc: getattr(exc, "status", None) == 429)
     def create_page(self, parent, properties, icon):
         return self.client.pages.create(parent=parent, properties=properties, icon=icon)
 
-    @retry(stop_max_attempt_number=3, wait_fixed=5000,
-           retry_on_exception=lambda exc: getattr(exc, "status", None) == 429)
     def create_book_page(self, parent, properties, icon):
         return self.client.pages.create(
             parent=parent, properties=properties, icon=icon, cover=icon
@@ -321,13 +315,9 @@ class NotionHelper:
                 return children
             options["start_cursor"] = response["next_cursor"]
 
-    @retry(stop_max_attempt_number=3, wait_fixed=5000,
-           retry_on_exception=lambda exc: getattr(exc, "status", None) == 429)
     def append_blocks(self, block_id, children):
         return self.client.blocks.children.append(block_id=block_id, children=children)
 
-    @retry(stop_max_attempt_number=3, wait_fixed=5000,
-           retry_on_exception=lambda exc: getattr(exc, "status", None) == 429)
     def append_blocks_after(self, block_id, children, after):
         return self.client.blocks.children.append(
             block_id=block_id, children=children, after=after
