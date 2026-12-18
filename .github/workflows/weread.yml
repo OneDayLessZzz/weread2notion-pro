@@ -1,8 +1,5 @@
 name: weread note sync
 on:
-  push:
-    branches: [main]
-    paths: [".github/workflows/weread.yml"]
   workflow_dispatch:
     inputs:
       dry_run:
@@ -20,7 +17,6 @@ permissions:
 
 jobs:
   sync:
-    if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     env:
       PYTHONDONTWRITEBYTECODE: "1"
@@ -57,32 +53,5 @@ jobs:
         run: python -u scripts/run_sync.py book
       - name: Add missing notes and highlights
         if: env.DRY_RUN == '0'
-        env: *access
-        run: python -u scripts/run_sync.py weread
-
-  finish_import:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == '596ce9d493cf5bf6717a1cac59ac453edcdecf53'
-    runs-on: ubuntu-24.04
-    env:
-      PYTHONDONTWRITEBYTECODE: "1"
-      BOOK_DATABASE_NAME: ${{ vars.BOOK_DATABASE_NAME }}
-      CHAPTER_DATABASE_NAME: ${{ vars.CHAPTER_DATABASE_NAME }}
-      READ_DATABASE_NAME: ${{ vars.READ_DATABASE_NAME }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-      - name: Install dependencies and test offline
-        run: |
-          python -m pip install -r requirements.txt
-          python -m pip check
-          python -m unittest discover -s tests
-      - name: Finish importing daily reading times only
-        env: *access
-        run: python -u scripts/run_sync.py read_time
-      - name: Resume missing notes and highlights
         env: *access
         run: python -u scripts/run_sync.py weread
