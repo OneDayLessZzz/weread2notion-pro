@@ -7,7 +7,7 @@ on:
         type: boolean
         default: true
   schedule:
-    - cron: "0 */3 * * *"
+    - cron: "0 0 * * *"  # 08:00 Asia/Shanghai (UTC+8)
 concurrency:
   group: weread-notion-sync
   cancel-in-progress: false
