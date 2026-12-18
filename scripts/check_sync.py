@@ -149,9 +149,35 @@ def check_weread():
     return True
 
 
+def check_coverage():
+    from read_time import day_title, day_from_timestamp
+    from utils import get_property_value
+    api = get_reader()
+    notion = NotionHelper(read_only=True)
+    shelf = api.get_bookshelf()
+    notebooks = api.get_notebooklist()
+    target = {str(book["bookId"]) for book in shelf["books"] + notebooks if book.get("bookId")}
+    books = notion.get_all_book()
+    missing = len(target - set(books))
+    pending = sum(1 for n in notebooks if str(n["bookId"]) not in books
+                  or n.get("sort") != books[str(n["bookId"])].get("Sort"))
+    print(f"CHECK Shelf missing: {missing}, notebooks pending: {pending}")
+    times = read_times(api)
+    days = {}
+    for row in notion.query_all(notion.day_database_id):
+        props = row["properties"]
+        name = get_property_value(props.get("标题"))
+        if name:
+            days.setdefault(name, props.get("时长", {}).get("number"))
+    unmatched = sum(1 for ts, seconds in times.items()
+                    if days.get(day_title(day_from_timestamp(ts))) != seconds)
+    print(f"CHECK Reading days pending: {unmatched}")
+    return True
+
+
 def main():
     passed = True
-    for check in (check_notion, check_weread):
+    for check in (check_notion, check_coverage):
         try:
             if not check():
                 passed = False

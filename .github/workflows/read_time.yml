@@ -1,4 +1,4 @@
-name: read time sync
+name: Verify WeRead coverage (read only)
 on:
   push:
     branches: [fix/restore-weread]
@@ -8,21 +8,19 @@ on:
         description: "仅检查连接，不写入 Notion 或发布热力图"
         type: boolean
         default: true
-  schedule:
-    - cron: "0 */3 * * *"
 concurrency:
-  group: weread-notion-sync
+  group: weread-notion-read-only-check
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   sync:
     runs-on: ubuntu-24.04
     env:
       PYTHONDONTWRITEBYTECODE: "1"
-      DRY_RUN: ${{ (github.ref != 'refs/heads/main' || github.event_name == 'push' || inputs.dry_run) && '1' || '0' }}
+      DRY_RUN: '1'
       BOOK_DATABASE_NAME: ${{ vars.BOOK_DATABASE_NAME }}
       CHAPTER_DATABASE_NAME: ${{ vars.CHAPTER_DATABASE_NAME }}
       READ_DATABASE_NAME: ${{ vars.READ_DATABASE_NAME }}
@@ -49,57 +47,3 @@ jobs:
           CC_ID: ${{ secrets.CC_ID }}
           CC_PASSWORD: ${{ secrets.CC_PASSWORD }}
         run: python -u scripts/check_sync.py
-      - name: Set heatmap year and temporary data path
-        if: env.DRY_RUN == '0'
-        env:
-          CONFIG_YEAR: ${{ vars.YEAR }}
-        run: |
-          year="${CONFIG_YEAR:-$(TZ=Asia/Shanghai date +%Y)}"
-          [[ "$year" =~ ^[0-9]{4}$ ]]
-          echo "YEAR=$year" >> "$GITHUB_ENV"
-          echo "HEATMAP_DATA=$RUNNER_TEMP/weread-minutes.json" >> "$GITHUB_ENV"
-      - name: Prepare daily minutes and sync reading time to Notion
-        id: daily
-        if: env.DRY_RUN == '0'
-        env: *access
-        run: python -u scripts/run_sync.py read_time
-      - name: Render public heatmap from daily minutes
-        id: chart
-        if: "!cancelled() && steps.daily.outputs.chart_ready == 'true'"
-        env:
-          HEATMAP_NAME: ${{ secrets.NAME }}
-          BACKGROUND: ${{ vars.background_color || '#FFFFFF' }}
-          TRACK: ${{ vars.track_color || '#ACE7AE' }}
-          SPECIAL1: ${{ vars.special_color || '#69C16E' }}
-          SPECIAL2: ${{ vars.special_color2 || '#549F57' }}
-          DOM: ${{ vars.dom_color || '#EBEDF0' }}
-          TEXT_COLOR: ${{ vars.text_color || '#000000' }}
-        run: |
-          github_heatmap json --json_file "$HEATMAP_DATA" --year "$YEAR" --me "$HEATMAP_NAME" \
-            --unit mins --without-type-name --background-color="$BACKGROUND" --track-color="$TRACK" \
-            --special-color1="$SPECIAL1" --special-color2="$SPECIAL2" --dom-color="$DOM" --text-color="$TEXT_COLOR"
-          test -s OUT_FOLDER/json.svg
-          # Keep the previous public URL working, including when Notion is offline.
-          mapfile -d '' -t charts < <(git ls-files -z -- 'OUT_FOLDER/*.svg')
-          name=weread.svg
-          if [[ ${#charts[@]} == 1 && "${charts[0]}" =~ ^OUT_FOLDER/([a-zA-Z0-9_-]+[.]svg)$ ]]; then
-            name="${BASH_REMATCH[1]}"
-          fi
-          if [[ "$name" != json.svg ]]; then mv OUT_FOLDER/json.svg "OUT_FOLDER/$name"; fi
-          echo "HEATMAP_FILE=$name" >> "$GITHUB_ENV"
-      - name: Publish only the heatmap SVG
-        if: "!cancelled() && steps.chart.outcome == 'success'"
-        run: |
-          git config user.email "action@github.com"
-          git config user.name "GitHub Action"
-          git add -- "OUT_FOLDER/$HEATMAP_FILE"
-          if git diff --cached --quiet; then exit 0; fi
-          git commit -m 'Update WeRead heatmap' -- "OUT_FOLDER/$HEATMAP_FILE"
-          git push
-      - name: Update existing heatmap embed
-        if: env.DRY_RUN == '0'
-        env:
-          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
-          NOTION_PAGE: ${{ secrets.NOTION_PAGE }}
-          HEATMAP_BLOCK_ID: ${{ secrets.HEATMAP_BLOCK_ID }}
-        run: python -u scripts/run_sync.py heatmap
