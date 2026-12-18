@@ -23,24 +23,35 @@ def report_error(label, exc):
 def find_bookshelf(client):
     """Report only whether an accessible, matching WeRead template exists."""
     title = os.getenv("BOOK_DATABASE_NAME") or "书架"
-    params = {"query": title, "filter": {"property": "object", "value": "database"}}
+    # Check schema only. A renamed shelf may not occur in title search.
+    params = {"filter": {"property": "object", "value": "database"}}
+    visible = candidate = False
     matches = []
     while True:
         page = client.search(**params)
         for db in page["results"]:
-            if "".join(t.get("plain_text", "") for t in db.get("title", [])) != title:
-                continue
-            if {"BookId", "Sort", "读书笔记", "划线", "日", "阅读时长"} <= set(db.get("properties", {})):
+            visible = True
+            props = set(db.get("properties", {}))
+            if "BookId" in props or "".join(t.get("plain_text", "") for t in db.get("title", [])) == title:
+                candidate = True
+            if {"BookId", "Sort", "读书笔记", "划线", "日", "阅读时长"} <= props:
                 matches.append(db)
         if not page.get("has_more"):
             break
         params["start_cursor"] = page["next_cursor"]
     if not matches:
-        print("CHECK No accessible matching bookshelf. Share the template with this connection.")
+        if not visible:
+            print("CHECK No databases visible to this connection")
+        elif candidate:
+            print("CHECK Possible bookshelf found, but required fields or relations are missing")
+        else:
+            print("CHECK No matching bookshelf schema found")
     elif len(matches) > 1:
         print("CHECK Multiple matching bookshelves. Set NOTION_PAGE to the intended parent.")
     else:
         print("CHECK Matching bookshelf found. Check the parent page URL.")
+        if "".join(t.get("plain_text", "") for t in matches[0].get("title", [])) != title:
+            print("CHECK Matching bookshelf has a different title")
         parent = matches[0].get("parent", {}).get("page_id")
         if parent:
             client.pages.retrieve(page_id=parent)
@@ -52,8 +63,16 @@ def check_notion():
         print("CHECK Notion: set NOTION_TOKEN and NOTION_PAGE")
         return False
     client = Client(auth=os.environ["NOTION_TOKEN"], log_level=logging.ERROR)
-    client.users.me()
+    user = client.users.me()
     print("CHECK Notion integration authenticated")
+    # Report only fixed, generic project alias categories. Never log API values.
+    alias = (user.get("name") or "").strip().casefold()
+    if alias == "weread":
+        print("CHECK Project connection matches English alias")
+    elif alias == "微信读书":
+        print("CHECK Project connection matches Chinese alias")
+    else:
+        print("CHECK Project connection alias not recognized")
     page_id = NotionHelper.extract_page_id(os.environ["NOTION_PAGE"])
     try:
         page = client.pages.retrieve(page_id=page_id)
