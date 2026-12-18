@@ -8,7 +8,7 @@ import pendulum
 from config import tz
 from notion_helper import NotionHelper
 from utils import get_date, get_icon, get_number, get_property_value, get_relation, get_title
-from weread_api import WeReadApi
+from weread_gateway import get_reader
 
 
 def day_from_timestamp(timestamp):
@@ -85,7 +85,7 @@ def save_heatmap_data(times, destination, year):
 
 
 if __name__ == "__main__":
-    values = read_times(WeReadApi())
+    values = read_times(get_reader())
     sync_times(NotionHelper(), values)
     if os.getenv("HEATMAP_DATA"):
         save_heatmap_data(values, os.environ["HEATMAP_DATA"], int(os.environ["YEAR"]))

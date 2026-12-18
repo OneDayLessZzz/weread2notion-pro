@@ -7,7 +7,9 @@ from notion_client import Client
 from notion_client.errors import HTTPResponseError
 
 from notion_helper import NotionHelper
-from weread_api import WeReadApi, WeReadError
+from weread_api import WeReadError
+from weread_gateway import Gateway, get_reader
+from read_time import read_times
 
 
 def report_error(label, exc):
@@ -89,11 +91,22 @@ def check_notion():
 
 
 def check_weread():
-    api = WeReadApi()
-    for label, read in (("shelf", api.get_bookshelf), ("notes", api.get_notebooklist),
-                        ("history", api.get_api_data)):
-        read()
-        print(f"CHECK WeRead {label} readable")
+    api = get_reader()
+    print("CHECK WeRead official API" if isinstance(api, Gateway) else "CHECK WeRead cookie login")
+    api.get_bookshelf()
+    print("CHECK WeRead shelf readable")
+    notebooks = api.get_notebooklist()
+    print("CHECK WeRead notebooks readable")
+    read_times(api)
+    print("CHECK WeRead history readable")
+    if notebooks:
+        book_id = str(notebooks[-1]["bookId"])
+        api.get_bookinfo(book_id)
+        api.get_read_info(book_id)
+        api.get_chapter_info(book_id)
+        api.get_bookmark_list(book_id)
+        api.get_review_list(book_id)
+        print("CHECK WeRead book, chapters, highlights and reviews readable")
     return True
 
 

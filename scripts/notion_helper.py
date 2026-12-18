@@ -347,6 +347,7 @@ class NotionHelper:
                 continue
             books_dict[str(bookId)] = {
                 "pageId": result.get("id"),
+                "lastReading": get_property_value(result["properties"].get("最后阅读时间")),
                 "readingTime": get_property_value(
                     result.get("properties").get("阅读时长")
                 ),

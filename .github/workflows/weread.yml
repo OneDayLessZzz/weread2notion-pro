@@ -43,6 +43,7 @@ jobs:
         env: &access
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
           NOTION_PAGE: ${{ secrets.NOTION_PAGE }}
+          WEREAD_API_KEY: ${{ secrets.WEREAD_API_KEY }}
           WEREAD_COOKIE: ${{ secrets.WEREAD_COOKIE }}
           CC_URL: ${{ secrets.CC_URL }}
           CC_ID: ${{ secrets.CC_ID }}

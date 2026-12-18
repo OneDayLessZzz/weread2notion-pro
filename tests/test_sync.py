@@ -124,7 +124,8 @@ class SyncTests(unittest.TestCase):
             "标题": {"type": "title", "title": [{"plain_text": "2025年08月03日"}]},
             "时间戳": {"number": day.int_timestamp-28800}, "时长": {"number": 120},
         }}]
-        read_time.sync_times(notion, {day.int_timestamp: 120})
+        with redirect_stdout(io.StringIO()):
+            read_time.sync_times(notion, {day.int_timestamp: 120})
         notion.update_book_page.assert_called_once_with(
             page_id="old", properties={"时间戳": {"number": day.int_timestamp}})
         notion.create_page.assert_not_called()

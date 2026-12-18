@@ -2,7 +2,7 @@
 from collections import defaultdict, deque
 
 from notion_helper import NotionHelper
-from weread_api import WeReadApi
+from weread_gateway import get_reader
 from utils import (
     get_callout, get_heading, get_number, get_number_from_result, get_quote,
     get_rich_text_from_result, get_table_of_contents,
@@ -148,4 +148,4 @@ def sync_notes(api, notion):
 
 
 if __name__ == "__main__":
-    sync_notes(WeReadApi(), NotionHelper())
+    sync_notes(get_reader(), NotionHelper())
