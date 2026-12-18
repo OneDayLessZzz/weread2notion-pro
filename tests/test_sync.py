@@ -65,7 +65,7 @@ class SyncTests(unittest.TestCase):
             key: {"relation": {"database_id": key}}
             for key in ("读书笔记", "划线", "日", "周", "月", "年", "分类", "作者", "章节", "阅读记录")
         }}
-        with patch("notion_helper.Client", return_value=client), patch.dict(os.environ, {
+        with patch("notion_helper.Client", return_value=client), patch("check_sync.Client", return_value=client), patch.dict(os.environ, {
             "NOTION_PAGE": "a"*32, "NOTION_TOKEN": "dummy",
         }, clear=True), redirect_stdout(io.StringIO()):
             self.assertTrue(check_sync.check_notion())
@@ -124,7 +124,8 @@ class SyncTests(unittest.TestCase):
             "标题": {"type": "title", "title": [{"plain_text": "2025年08月03日"}]},
             "时间戳": {"number": day.int_timestamp-28800}, "时长": {"number": 120},
         }}]
-        read_time.sync_times(notion, {day.int_timestamp: 120})
+        with redirect_stdout(io.StringIO()):
+            read_time.sync_times(notion, {day.int_timestamp: 120})
         notion.update_book_page.assert_called_once_with(
             page_id="old", properties={"时间戳": {"number": day.int_timestamp}})
         notion.create_page.assert_not_called()
@@ -139,6 +140,33 @@ class SyncTests(unittest.TestCase):
             path = Path(temp, "heatmap.json")
             read_time.save_heatmap_data(times, path, 2025)
             self.assertEqual(json.loads(path.read_text()), {"2025-01-01": 2})
+
+    def test_chart_ready_even_if_notion_unavailable(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path, output = Path(temp, "data.json"), Path(temp, "step-output")
+            day = pendulum.datetime(2026, 2, 5, tz="Asia/Shanghai")
+            with patch.dict(os.environ, {"YEAR": "2026", "GITHUB_OUTPUT": str(output),
+                                         "HEATMAP_DATA": str(path)}), patch("read_time.get_reader") as api, \
+                    patch("read_time.NotionHelper", side_effect=PermissionError):
+                api.return_value.get_api_data.return_value = {"readTimes": {str(day.int_timestamp): 120}}
+                with self.assertRaises(PermissionError):
+                    read_time.sync_history()
+                self.assertEqual(output.read_text(), "chart_ready=true\n")
+                self.assertEqual(json.loads(path.read_text()), {"2026-02-05": 2})
+
+    def test_missing_heatmap_year_does_not_block_notion(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path, output = Path(temp, "data.json"), Path(temp, "step-output")
+            day = pendulum.datetime(2026, 2, 5, tz="Asia/Shanghai")
+            with patch.dict(os.environ, {"YEAR": "2025", "GITHUB_OUTPUT": str(output),
+                                         "HEATMAP_DATA": str(path)}), patch("read_time.get_reader") as api, \
+                    patch("read_time.NotionHelper") as helper, patch("read_time.sync_times") as sync:
+                api.return_value.get_api_data.return_value = {"readTimes": {str(day.int_timestamp): 120}}
+                with self.assertRaises(ValueError):
+                    read_time.sync_history()
+                sync.assert_called_once_with(helper.return_value, {day.int_timestamp: 120})
+                self.assertFalse(output.exists())
+                self.assertFalse(path.exists())
 
     def test_ambiguous_append_does_not_retry(self):
         notion = Mock()

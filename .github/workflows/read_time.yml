@@ -41,6 +41,7 @@ jobs:
         env: &access
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
           NOTION_PAGE: ${{ secrets.NOTION_PAGE }}
+          WEREAD_API_KEY: ${{ secrets.WEREAD_API_KEY }}
           WEREAD_COOKIE: ${{ secrets.WEREAD_COOKIE }}
           CC_URL: ${{ secrets.CC_URL }}
           CC_ID: ${{ secrets.CC_ID }}
@@ -55,12 +56,14 @@ jobs:
           [[ "$year" =~ ^[0-9]{4}$ ]]
           echo "YEAR=$year" >> "$GITHUB_ENV"
           echo "HEATMAP_DATA=$RUNNER_TEMP/weread-minutes.json" >> "$GITHUB_ENV"
-      - name: Sync reading time before drawing
+      - name: Prepare daily minutes and sync reading time to Notion
+        id: daily
         if: env.DRY_RUN == '0'
         env: *access
         run: python -u scripts/run_sync.py read_time
       - name: Render public heatmap from daily minutes
-        if: env.DRY_RUN == '0'
+        id: chart
+        if: "!cancelled() && steps.daily.outputs.chart_ready == 'true'"
         env:
           HEATMAP_NAME: ${{ secrets.NAME }}
           BACKGROUND: ${{ vars.background_color || '#FFFFFF' }}
@@ -74,17 +77,22 @@ jobs:
             --unit mins --without-type-name --background-color="$BACKGROUND" --track-color="$TRACK" \
             --special-color1="$SPECIAL1" --special-color2="$SPECIAL2" --dom-color="$DOM" --text-color="$TEXT_COLOR"
           test -s OUT_FOLDER/json.svg
-          name=$(python -c "import uuid; print(uuid.uuid4())").svg
-          mv OUT_FOLDER/json.svg "OUT_FOLDER/$name"
+          # Keep the previous public URL working, including when Notion is offline.
+          mapfile -d '' -t charts < <(git ls-files -z -- 'OUT_FOLDER/*.svg')
+          name=weread.svg
+          if [[ ${#charts[@]} == 1 && "${charts[0]}" =~ ^OUT_FOLDER/([a-zA-Z0-9_-]+[.]svg)$ ]]; then
+            name="${BASH_REMATCH[1]}"
+          fi
+          if [[ "$name" != json.svg ]]; then mv OUT_FOLDER/json.svg "OUT_FOLDER/$name"; fi
           echo "HEATMAP_FILE=$name" >> "$GITHUB_ENV"
       - name: Publish only the heatmap SVG
-        if: env.DRY_RUN == '0'
+        if: "!cancelled() && steps.chart.outcome == 'success'"
         run: |
           git config user.email "action@github.com"
           git config user.name "GitHub Action"
-          git ls-files -z -- 'OUT_FOLDER/*.svg' | xargs -0 -r git rm --
           git add -- "OUT_FOLDER/$HEATMAP_FILE"
-          git commit -m 'Update WeRead heatmap'
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m 'Update WeRead heatmap' -- "OUT_FOLDER/$HEATMAP_FILE"
           git push
       - name: Update existing heatmap embed
         if: env.DRY_RUN == '0'

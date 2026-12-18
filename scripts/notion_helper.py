@@ -54,9 +54,17 @@ class NotionHelper:
         self.book_database_id = self.database_id_dict.get(
             self.database_name_dict.get("BOOK_DATABASE_NAME")
         )
+        if not self.book_database_id:
+            if read_only:
+                print("CHECK Notion bookshelf not found under configured page")
+            raise ValueError("Notion bookshelf not found")
+        if read_only:
+            print("CHECK Notion bookshelf located")
         r = self.client.databases.retrieve(database_id=self.book_database_id)
         for key, value in r.get("properties").items():
             self.property_dict[key] = value
+        if read_only:
+            print("CHECK Notion bookshelf schema readable")
         self.review_database_id = self.get_relation_database_id(
             self.property_dict.get("读书笔记")
         )
@@ -109,11 +117,12 @@ class NotionHelper:
     def get_relation_database_id(self, property):
         return (property or {}).get("relation", {}).get("database_id")
 
-    def extract_page_id(self, notion_url):
+    @staticmethod
+    def extract_page_id(notion_url):
         # 正则表达式匹配 32 个字符的 Notion page_id
         match = re.search(
             r"([a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})",
-            notion_url,
+            notion_url, re.IGNORECASE,
         )
         if match:
             return match.group(0)
@@ -338,6 +347,7 @@ class NotionHelper:
                 continue
             books_dict[str(bookId)] = {
                 "pageId": result.get("id"),
+                "lastReading": get_property_value(result["properties"].get("最后阅读时间")),
                 "readingTime": get_property_value(
                     result.get("properties").get("阅读时长")
                 ),

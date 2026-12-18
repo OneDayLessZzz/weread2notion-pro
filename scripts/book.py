@@ -1,12 +1,8 @@
-import argparse
-from datetime import datetime, timedelta
-import os
-
 import pendulum
 import requests
 from notion_helper import NotionHelper
 
-from weread_api import WeReadApi
+from weread_gateway import get_reader
 import utils
 from config import book_properties_type_dict, tz
 from retrying import retry
@@ -59,22 +55,27 @@ def insert_book_to_notion(books, index, bookId):
     readInfo.update(readInfo.get("readDetail") or {})
     readInfo.update(readInfo.get("bookInfo") or {})
     book.update(readInfo)
-    book["阅读进度"] = (
-        100 if (book.get("markedStatus") == 4) else book.get("readingProgress", 0)
-    ) / 100
-    markedStatus = book.get("markedStatus")
-    status = "想读"
-    if markedStatus == 4:
-        status = "已读"
-    elif book.get("readingTime", 0) >= 60:
-        status = "在读"
-    book["阅读状态"] = status
-    book["阅读时长"] = book.get("readingTime")
+    # The gateway can omit progress and duration. Preserve Notion values in that case.
+    progress = book.get("readingProgress")
+    duration = readInfo.get("readingTime")
+    if book.get("markedStatus") == 4:
+        book["阅读进度"] = 1
+        book["阅读状态"] = "已读"
+    else:
+        if progress is not None:
+            book["阅读进度"] = progress / 100
+        if (duration or 0) >= 60 or (progress or 0) > 0:
+            if book.get("status") != "已读":
+                book["阅读状态"] = "在读"
+        elif bookId not in notion_books:
+            book["阅读状态"] = "想读"
+    book["阅读时长"] = duration
+    book.pop("Sort", None)  # Only advance the notes cursor after the notes have been saved.
     book["阅读天数"] = book.get("totalReadDay")
     book["评分"] = book.get("newRating")
     if book.get("newRatingDetail") and book.get("newRatingDetail").get("myRating"):
         book["我的评分"] = rating.get(book.get("newRatingDetail").get("myRating"))
-    elif status == "已读":
+    elif book.get("阅读状态") == "已读" and not book.get("myRating"):
         book["我的评分"] = "未评分"
     date = None
     if book.get("finishedDate"):
@@ -85,7 +86,8 @@ def insert_book_to_notion(books, index, bookId):
         date = book.get("readingBookDate")
     book["时间"] = date
     book["开始阅读时间"] = book.get("beginReadingDate")
-    book["最后阅读时间"] = book.get("lastReadingDate")
+    book["最后阅读时间"] = max(book.get("lastReadingDate") or 0, book.get("readUpdateTime") or 0,
+                                  book.get("lastReading") or 0) or None
     cover = book.get("cover")
     if isinstance(cover, dict):
         cover = (cover.get("external") or {}).get("url")
@@ -191,38 +193,34 @@ def insert_to_notion(page_id, timestamp, duration, book_database_id):
         )
 
 
+def pending_books(shelf, notebooks, existing, archives):
+    entries = {str(b["bookId"]): b for b in shelf["books"] if b.get("bookId")}
+    progress = {str(b["bookId"]): b for b in shelf.get("bookProgress") or []}
+    identifiers = set(entries) | {str(n["bookId"]) for n in notebooks if n.get("bookId")}
+    pending = []
+    for key in sorted(identifiers):
+        old = existing.get(key)
+        entry = entries.get(key, {})
+        if (not old or not old.get("cover")
+                or (entry.get("readUpdateTime") or 0) > (old.get("lastReading") or 0)
+                or (entry.get("finishReading") == 1 and old.get("status") != "已读")
+                or (key in progress and progress[key].get("readingTime") != old.get("readingTime"))
+                or (key in archives and archives[key] != old.get("category"))
+                or (old.get("status") == "已读" and not old.get("myRating"))):
+            pending.append(key)
+    return pending
+
+
 if __name__ == "__main__":
-    weread_api = WeReadApi()
+    weread_api = get_reader()
+    bookshelf_books = weread_api.get_bookshelf()
+    notebooks = weread_api.get_notebooklist()
     notion_helper = NotionHelper()
     notion_books = notion_helper.get_all_book()
-    bookshelf_books = weread_api.get_bookshelf()
-    bookProgress = bookshelf_books.get("bookProgress") or []
-    bookProgress = {book.get("bookId"): book for book in bookProgress}
     archive_dict = {}
     for archive in bookshelf_books.get("archive") or []:
-        name = archive.get("name")
-        bookIds = archive.get("bookIds") or []
-        archive_dict.update({bookId: name for bookId in bookIds})
-    not_need_sync = []
-    for key, value in notion_books.items():
-        if (
-            (
-                key not in bookProgress
-                or value.get("readingTime") == bookProgress.get(key).get("readingTime")
-            )
-            and (archive_dict.get(key) == value.get("category"))
-            and (value.get("cover") is not None)
-            and (
-                value.get("status") != "已读"
-                or (value.get("status") == "已读" and value.get("myRating"))
-            )
-        ):
-            not_need_sync.append(key)
-    notebooks = weread_api.get_notebooklist()
-    notebooks = [d["bookId"] for d in notebooks if "bookId" in d]
-    books = bookshelf_books.get("books")
-    books = [d["bookId"] for d in books if "bookId" in d]
-    books = sorted({str(k) for k in notebooks + books if k} - set(not_need_sync))
+        archive_dict.update({str(k): archive.get("name") for k in archive.get("bookIds") or []})
+    books = pending_books(bookshelf_books, notebooks, notion_books, archive_dict)
     print(f"SYNC pending books: {len(books)}")
     for index, bookId in enumerate(books):
         insert_book_to_notion(books, index, bookId)
