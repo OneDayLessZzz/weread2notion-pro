@@ -1,0 +1,339 @@
+{
+  "layout": {
+    "columns": [
+      55,
+      45
+    ],
+    "left": "GitHub heatmap SVG",
+    "right": "Reading summaries",
+    "below": "Linked bookshelf",
+    "group_by": "书架分类",
+    "group_order": "manual",
+    "hide_empty_groups": true,
+    "group_palette": [
+      "blue",
+      "purple",
+      "orange",
+      "yellow",
+      "pink",
+      "brown",
+      "green",
+      "red"
+    ],
+    "empty_last": true
+  },
+  "sources": {
+    "月": {
+      "近三月阅读": "lets(d, dateAdd(dateStart(prop(\"日期\")), 8, \"hours\"), m, (year(today()) - year(d)) * 12 + month(today()) - month(d), s, round(prop(\"时长\")), if(m < 0 or m > 2, \"\", format(prop(\"每日阅读统计\").length()) + \" 天　\" + if(s >= 3600, format(floor(s / 3600)) + \" 时 \", \"\") + format(floor(s % 3600 / 60)) + \" 分\" + if(s < 3600, \" \" + format(s % 60) + \" 秒\", \"\")))"
+    }
+  },
+  "summaries": [
+    {
+      "source": "月",
+      "name": "近三月",
+      "type": "list",
+      "fields": [
+        "标题",
+        "近三月阅读"
+      ],
+      "sorts": [
+        {
+          "direction": "descending",
+          "property": "日期"
+        }
+      ],
+      "filter": {
+        "filters": [
+          {
+            "operator": "every",
+            "property": "近三月阅读",
+            "propertyType": "formula",
+            "resultFilter": {
+              "operator": "is_not_empty",
+              "property": "近三月阅读",
+              "propertyType": "text",
+              "type": "property"
+            },
+            "type": "property"
+          }
+        ],
+        "operator": "and",
+        "type": "group"
+      }
+    },
+    {
+      "source": "年",
+      "name": "按年",
+      "type": "list",
+      "fields": [
+        "标题",
+        "阅读时长"
+      ],
+      "sorts": [
+        {
+          "direction": "descending",
+          "property": "日期"
+        }
+      ]
+    },
+    {
+      "source": "日",
+      "name": "近一周",
+      "type": "list",
+      "fields": [
+        "标题",
+        "阅读时长"
+      ],
+      "sorts": [
+        {
+          "direction": "descending",
+          "property": "日期"
+        }
+      ],
+      "filter": {
+        "filters": [
+          {
+            "operator": "date_is_on_or_after",
+            "property": "日期",
+            "propertyType": "date",
+            "type": "property",
+            "value": {
+              "type": "relative",
+              "value": "one_week_ago"
+            }
+          }
+        ],
+        "operator": "and",
+        "type": "group"
+      }
+    }
+  ],
+  "shelf": [
+    {
+      "source": "书架",
+      "name": "书架",
+      "type": "gallery",
+      "fields": [
+        "书名",
+        "作者",
+        "阅读进度"
+      ],
+      "sorts": [
+        {
+          "direction": "descending",
+          "property": "最后阅读时间"
+        },
+        {
+          "direction": "descending",
+          "property": "阅读天数"
+        },
+        {
+          "direction": "descending",
+          "property": "阅读时长"
+        }
+      ],
+      "quick_filters": [
+        "书架分类",
+        "阅读状态"
+      ],
+      "cover": {
+        "fileProperty": "封面",
+        "type": "file_property"
+      },
+      "cardSize": "small",
+      "coverAspect": "contain",
+      "group": "书架分类"
+    },
+    {
+      "source": "书架",
+      "name": "常读",
+      "type": "table",
+      "fields": [
+        "书名",
+        "作者",
+        "阅读天数",
+        "阅读时长格式化",
+        "最后阅读时间",
+        "阅读进度"
+      ],
+      "sorts": [
+        {
+          "direction": "descending",
+          "property": "阅读天数"
+        },
+        {
+          "direction": "descending",
+          "property": "阅读时长"
+        },
+        {
+          "direction": "descending",
+          "property": "最后阅读时间"
+        }
+      ],
+      "quick_filters": [
+        "书架分类",
+        "阅读状态"
+      ],
+      "group": "书架分类"
+    },
+    {
+      "source": "划线",
+      "name": "按书查划线",
+      "type": "table",
+      "fields": [
+        "Name",
+        "书籍",
+        "Date"
+      ],
+      "sorts": [
+        {
+          "direction": "descending",
+          "property": "Date"
+        },
+        {
+          "direction": "ascending",
+          "property": "chapterUid"
+        }
+      ],
+      "quick_filters": [
+        "书籍",
+        "Name"
+      ]
+    },
+    {
+      "source": "划线",
+      "name": "跨书找词",
+      "type": "table",
+      "fields": [
+        "书籍",
+        "Name",
+        "Date"
+      ],
+      "sorts": [
+        {
+          "direction": "ascending",
+          "property": "bookId"
+        },
+        {
+          "direction": "ascending",
+          "property": "chapterUid"
+        },
+        {
+          "direction": "ascending",
+          "property": "Date"
+        }
+      ],
+      "quick_filters": [
+        "Name",
+        "书籍"
+      ]
+    },
+    {
+      "source": "笔记",
+      "name": "微信批注",
+      "type": "table",
+      "fields": [
+        "abstract",
+        "Name",
+        "书籍",
+        "Date"
+      ],
+      "sorts": [
+        {
+          "direction": "descending",
+          "property": "Date"
+        }
+      ],
+      "quick_filters": [
+        "书籍",
+        "Name"
+      ]
+    },
+    {
+      "source": "页边笔记",
+      "name": "原句对照",
+      "type": "table",
+      "fields": [
+        "词或短句",
+        "关键词",
+        "原句预览",
+        "书籍",
+        "关联笔记",
+        "摘记"
+      ],
+      "sorts": [
+        {
+          "direction": "ascending",
+          "property": "词或短句"
+        }
+      ],
+      "quick_filters": [
+        "关键词",
+        "书籍"
+      ],
+      "filter": {
+        "filters": [
+          {
+            "operator": "checkbox_is",
+            "property": "编选",
+            "propertyType": "checkbox",
+            "type": "property",
+            "value": {
+              "type": "exact",
+              "value": true
+            }
+          }
+        ],
+        "operator": "and",
+        "type": "group"
+      }
+    },
+    {
+      "source": "页边笔记",
+      "name": "写随记",
+      "type": "table",
+      "fields": [
+        "词或短句",
+        "摘记",
+        "书籍",
+        "关联笔记",
+        "关键词"
+      ],
+      "sorts": [
+        {
+          "direction": "descending",
+          "property": "建于"
+        }
+      ],
+      "quick_filters": [
+        "关键词",
+        "书籍"
+      ],
+      "filter": {
+        "filters": [
+          {
+            "operator": "checkbox_is_not",
+            "property": "编选",
+            "propertyType": "checkbox",
+            "type": "property",
+            "value": {
+              "type": "exact",
+              "value": true
+            }
+          }
+        ],
+        "operator": "and",
+        "type": "group"
+      }
+    }
+  ],
+  "example": {
+    "model": "Solar system",
+    "schema": "CREATE TABLE (\"比例尺\" TITLE, \"地球 mm\" NUMBER, \"土星距离\" FORMULA('if(prop(\"地球 mm\") > 0, format(round(prop(\"地球 mm\") * 1400000 / 12756)) + \" m\", \"—\")'), \"冥王星距离\" FORMULA('if(prop(\"地球 mm\") > 0, format(round(prop(\"地球 mm\") * 5900 / 12756 * 100) / 100) + \" km\", \"—\")'), \"冥王星直径\" FORMULA('if(prop(\"地球 mm\") > 0, format(round(prop(\"地球 mm\") * 2377 / 12756 * 1000) / 1000) + \" mm\", \"—\")'))",
+    "diameter_mm": [
+      2,
+      5,
+      10
+    ]
+  }
+}

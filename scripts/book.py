@@ -40,6 +40,27 @@ def get_douban_url(isbn):
     return urls[0].get("url")
 
 
+def reading_activity(book, previous):
+    """Keep reading dates distinct from the notebook sync cursor.
+
+    When the API omits the lifetime day count, distinct positive days
+    are a lower bound. A partial history must not reduce an existing count.
+    """
+    days = set()
+    latest = max(book.get("lastReadingDate") or 0, book.get("readUpdateTime") or 0,
+                 previous.get("lastReading") or 0)
+    for row in (book.get("readDetail") or {}).get("data") or ():
+        if not row.get("readDate") or float(row.get("readTime") or 0) <= 0:
+            continue
+        stamp = int(row["readDate"])
+        latest = max(latest, stamp)
+        days.add(pendulum.from_timestamp(stamp, tz=tz).date())
+    count = book.get("totalReadDay")
+    if count is None and days:
+        count = max(len(days), previous.get("readingDays") or 0)
+    return latest or None, count
+
+
 def insert_book_to_notion(books, index, bookId):
     """插入Book到Notion"""
     book = {"bookId": bookId}
@@ -71,7 +92,7 @@ def insert_book_to_notion(books, index, bookId):
             book["阅读状态"] = "想读"
     book["阅读时长"] = duration
     book.pop("Sort", None)  # Only advance the notes cursor after the notes have been saved.
-    book["阅读天数"] = book.get("totalReadDay")
+    book["最后阅读时间"], book["阅读天数"] = reading_activity(book, notion_books.get(bookId, {}))
     book["评分"] = book.get("newRating")
     if book.get("newRatingDetail") and book.get("newRatingDetail").get("myRating"):
         book["我的评分"] = rating.get(book.get("newRatingDetail").get("myRating"))
@@ -86,8 +107,6 @@ def insert_book_to_notion(books, index, bookId):
         date = book.get("readingBookDate")
     book["时间"] = date
     book["开始阅读时间"] = book.get("beginReadingDate")
-    book["最后阅读时间"] = max(book.get("lastReadingDate") or 0, book.get("readUpdateTime") or 0,
-                                  book.get("lastReading") or 0) or None
     cover = book.get("cover")
     if isinstance(cover, dict):
         cover = (cover.get("external") or {}).get("url")
